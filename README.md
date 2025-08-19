@@ -9,8 +9,10 @@ This project provides automated testing capabilities for Elastic Agent configura
 ### Key Features
 
 - ✅ **Automated Testing**: Complete test suite that validates processor functionality
+- ✅ **Dynamic Test Data**: Generates fresh, realistic log data for each test run
 - ✅ **Data Stream Safe**: Properly handles Elasticsearch data streams and rollover scenarios
 - ✅ **Comprehensive Validation**: Tests document counts, content filtering, and data structure
+- ✅ **Enhanced Diagnostics**: Detailed troubleshooting when tests fail
 - ✅ **Easy Debugging**: Helper scripts for manual inspection and troubleshooting
 - ✅ **Color-coded Output**: Clear, readable test results with pass/fail indicators
 - ✅ **Production Ready**: Safe cleanup operations that preserve data stream integrity
@@ -88,8 +90,10 @@ The automated test suite performs the following validations:
 - ⚡ Uses `_delete_by_query` API for data stream safety
 
 #### Test 4: Agent Execution
-- 🚀 Runs Elastic Agent for 15 seconds
+- 🚀 Runs Elastic Agent for 30 seconds (5s startup + 25s processing)
 - 📝 Processes sample log data through configured processors
+- 📊 Monitors agent startup and file detection
+- 📝 Captures agent logs for debugging
 - 🛑 Gracefully terminates agent after test period
 
 #### Test 5: Data Indexing
@@ -311,21 +315,55 @@ The cleanup operation works across all backing indices automatically.
    - Check processor configuration in `elastic-agent.yml`
    - Verify the `contains` condition matches your log format
 
-### Debug Commands
+### Enhanced Diagnostics
+
+When tests fail, the test script automatically provides detailed diagnostics:
+
+#### Automatic Diagnostic Section
+If no documents are found in Elasticsearch, the test script will show:
+- **Sample log file status**: File existence, size, and content
+- **Agent log analysis**: Startup messages, filestream activity, file monitoring
+- **Configuration validation**: Path verification and config checks
+- **Suggested next steps**: Specific troubleshooting commands
+
+#### Manual Diagnostic Commands
 
 ```bash
-# Check data stream structure
+# Check data stream structure and rollover status
 ./query-elastic.sh info
 
-# See what's actually indexed
+# See what's actually indexed in Elasticsearch
 ./query-elastic.sh sample
+
+# Generate fresh test data manually
+./query-elastic.sh generate
 
 # Run agent manually with full output
 ./start-agent.sh
 
-# Clean and retry
+# View agent logs from automated test
+cat agent-output.log
+
+# Clean and retry full test
 ./query-elastic.sh delete
 ./test-agent.sh
+```
+
+#### Agent Log Analysis
+
+The test script captures agent output to `agent-output.log`. Key things to look for:
+```bash
+# Check for filestream activity
+grep -i "filestream" agent-output.log
+
+# Look for file monitoring
+grep -i "sample.log" agent-output.log
+
+# Check for errors
+grep -i "error\|failed\|exception" agent-output.log
+
+# View startup sequence
+head -20 agent-output.log
 ```
 
 ## 📊 Customization

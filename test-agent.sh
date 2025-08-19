@@ -254,23 +254,66 @@ print_result "Data stream cleanup" "PASS" "Cleaned test data from data stream: $
 # Test 4: Run Elastic Agent
 echo -e "${BLUE}📋 Test 4: Running Elastic Agent${NC}"
 
-echo -e "${YELLOW}🚀 Starting Elastic Agent (will run for 60 seconds)...${NC}"
+echo -e "${YELLOW}🚀 Starting Elastic Agent (will run for 30 seconds)...${NC}"
+echo "   Agent will monitor: $SAMPLE_LOG"
+echo "   Configuration: $CONFIG_FILE"
+echo ""
 
-# Start the agent in background and capture its PID
-timeout 60s elastic-agent run -c "$CONFIG_FILE" >/dev/null 2>&1 &
+# Create a log file to capture agent output for debugging
+AGENT_LOG="$SCRIPT_DIR/agent-output.log"
+
+# Start the agent in background with output captured
+echo "   Starting agent in background..."
+elastic-agent run -c "$CONFIG_FILE" >"$AGENT_LOG" 2>&1 &
 AGENT_PID=$!
+echo "   Agent PID: $AGENT_PID"
 
-# Wait for the agent to process data
-echo "   Waiting for data processing..."
-sleep 30
+# Give the agent time to start up and establish file monitoring
+echo "   Waiting 5 seconds for agent startup..."
+sleep 5
 
-# Kill the agent if it's still running
+# Check if agent is still running
+if ! kill -0 $AGENT_PID 2>/dev/null; then
+    echo "   ❌ Agent stopped unexpectedly during startup"
+    echo "   Last few lines of agent log:"
+    tail -10 "$AGENT_LOG" | sed 's/^/     /'
+    print_result "Elastic Agent startup" "FAIL" "Agent stopped during startup"
+    exit 1
+fi
+
+echo "   ✅ Agent running, processing data for 25 seconds..."
+sleep 25
+
+# Stop the agent gracefully
+echo "   Stopping agent..."
 if kill -0 $AGENT_PID 2>/dev/null; then
-    kill $AGENT_PID 2>/dev/null || true
+    kill -TERM $AGENT_PID 2>/dev/null || true
+    # Give it a moment to shut down gracefully
+    sleep 2
+    # Force kill if still running
+    if kill -0 $AGENT_PID 2>/dev/null; then
+        kill -KILL $AGENT_PID 2>/dev/null || true
+    fi
     wait $AGENT_PID 2>/dev/null || true
 fi
 
-print_result "Elastic Agent execution" "PASS" "Agent ran for 15 seconds"
+# Check if there were any obvious errors in the agent log
+if grep -qi "error\|failed\|exception" "$AGENT_LOG" 2>/dev/null; then
+    echo "   ⚠️  Potential issues found in agent log:"
+    grep -i "error\|failed\|exception" "$AGENT_LOG" | head -5 | sed 's/^/     /'
+fi
+
+# Show some key info from agent log
+echo "   Agent log summary:"
+echo "     Log file size: $(wc -l < "$AGENT_LOG" 2>/dev/null || echo 0) lines"
+if grep -q "filestream" "$AGENT_LOG" 2>/dev/null; then
+    echo "     Filestream mentions: $(grep -c "filestream" "$AGENT_LOG" 2>/dev/null || echo 0)"
+fi
+if grep -q "sample.log" "$AGENT_LOG" 2>/dev/null; then
+    echo "     Sample.log mentions: $(grep -c "sample.log" "$AGENT_LOG" 2>/dev/null || echo 0)"
+fi
+
+print_result "Elastic Agent execution" "PASS" "Agent ran for 30 seconds"
 
 # Test 5: Wait for Indexing
 echo -e "${BLUE}📋 Test 5: Data Indexing${NC}"
@@ -342,6 +385,66 @@ else
     print_result "Document structure" "FAIL" "No documents found to validate structure"
 fi
 
+# Diagnostic Section (if tests failed)
+if [ $TESTS_FAILED -gt 0 ] && [ "$total_docs" -eq 0 ]; then
+    echo -e "${YELLOW}🔍 Diagnostic Section - No Data Found${NC}"
+    echo "============================================"
+    echo "Since no documents were found in Elasticsearch, let's investigate:"
+    echo ""
+    
+    echo "1. Sample log file status:"
+    echo "   File exists: $([ -f "$SAMPLE_LOG" ] && echo "Yes" || echo "No")"
+    if [ -f "$SAMPLE_LOG" ]; then
+        echo "   File size: $(wc -l < "$SAMPLE_LOG") lines"
+        echo "   Last modified: $(ls -la "$SAMPLE_LOG" | awk '{print $6, $7, $8}')"
+        echo "   First line: $(head -1 "$SAMPLE_LOG")"
+        echo "   Last line: $(tail -1 "$SAMPLE_LOG")"
+    fi
+    echo ""
+    
+    echo "2. Agent log analysis:"
+    if [ -f "$AGENT_LOG" ]; then
+        echo "   Agent log exists: Yes ($(wc -l < "$AGENT_LOG") lines)"
+        if grep -q "Started" "$AGENT_LOG" 2>/dev/null; then
+            echo "   Agent startup: ✅ Found startup messages"
+        else
+            echo "   Agent startup: ❌ No startup messages found"
+        fi
+        if grep -q "filestream" "$AGENT_LOG" 2>/dev/null; then
+            echo "   Filestream activity: ✅ Found filestream mentions ($(grep -c "filestream" "$AGENT_LOG"))"
+            echo "   Recent filestream messages:"
+            grep "filestream" "$AGENT_LOG" | tail -3 | sed 's/^/     /'
+        else
+            echo "   Filestream activity: ❌ No filestream mentions found"
+        fi
+        
+        if grep -q "sample.log" "$AGENT_LOG" 2>/dev/null; then
+            echo "   Sample.log monitoring: ✅ File is being monitored"
+        else
+            echo "   Sample.log monitoring: ❌ No evidence of file monitoring"
+        fi
+    else
+        echo "   Agent log exists: No"
+    fi
+    echo ""
+    
+    echo "3. Configuration check:"
+    echo "   Config file: $CONFIG_FILE"
+    if grep -q "sample.log" "$CONFIG_FILE" 2>/dev/null; then
+        echo "   Sample.log in config: ✅ Found"
+    else
+        echo "   Sample.log in config: ❌ Not found"
+    fi
+    echo ""
+    
+    echo "💡 Suggested next steps:"
+    echo "   1. Check agent log: cat $AGENT_LOG"
+    echo "   2. Run agent manually: ./start-agent.sh"
+    echo "   3. Verify config paths match actual file locations"
+    echo "   4. Check file permissions on $SAMPLE_LOG"
+    echo ""
+fi
+
 # Final Results
 echo -e "${BLUE}📊 Test Summary${NC}"
 echo "============================================"
@@ -359,5 +462,8 @@ if [ $TESTS_FAILED -eq 0 ]; then
 else
     echo -e "${RED}❌ SOME TESTS FAILED ❌${NC}"
     echo "Please review the failed tests above and check your configuration."
+    if [ -f "$AGENT_LOG" ]; then
+        echo "📄 Agent log saved to: $AGENT_LOG"
+    fi
     exit 1
 fi
