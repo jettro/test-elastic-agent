@@ -1,0 +1,26 @@
+inputs:
+  - id: sample-logs
+    type: filestream
+    data_stream.type: logs
+    data_stream.dataset: jettro.app
+    data_stream.namespace: prod
+    paths:
+      - /Users/jettrocoenradie/Tools/elastic/agent-test/sample.log
+    processors:
+      - drop_event:
+          when:
+            contains:
+              message: "INFO"
+
+outputs:
+  default:
+    type: elasticsearch
+    hosts: [ "http://localhost:9200" ]
+    username: "elastic"
+    password: "yourStrongPassword"
+
+agent.logging.level: debug
+agent.logging.to_files: false
+agent.logging.to_stderr: true
+agent.logging.metrics.enabled: false
+agent.monitoring.enabled: false
