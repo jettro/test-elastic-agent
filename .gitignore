@@ -3,3 +3,4 @@
 elastic-agent-9.1.2-darwin-aarch64
 sample.log
 agent-output.log
+.env

@@ -23,18 +23,84 @@ This project provides automated testing capabilities for Elastic Agent configura
 elastic-agent-test/
 ├── README.md                     # This file
 ├── elastic-agent.yml            # Agent configuration with processor rules
-├── sample.log                   # Test data with various log levels
+├── sample.log                   # Test data with various log levels (auto-generated)
 ├── start-agent.sh              # Manual agent startup script
 ├── test-agent.sh               # Main automated test suite
 ├── query-elastic.sh            # Helper script for Elasticsearch queries
 ├── call_elastic.http           # HTTP requests for manual testing
+├── .env.example                # Example environment variables for Docker
+├── .gitignore                  # Git ignore patterns
+├── docker/
+│   └── docker-compose.yml      # Docker Compose configuration for Elasticsearch
 └── elastic-agent-9.1.2-darwin-aarch64/  # Elastic Agent binary
 ```
 
 ## 🚀 Quick Start
 
-### Prerequisites
+### Option 1: Using Docker (Recommended)
 
+The easiest way to run Elasticsearch for testing:
+
+#### Prerequisites
+- **Docker** and **Docker Compose**
+- **Python 3** (for JSON parsing)
+- **curl** (for API calls)
+- **bash/zsh** shell
+
+#### Docker Setup
+
+1. **Configure Environment Variables**:
+   ```bash
+   # Copy the example environment file
+   cp .env.example .env
+   
+   # Edit .env and set your password
+   # ELASTIC_PASSWORD=yourStrongPassword123
+   ```
+
+2. **Start Elasticsearch**:
+   ```bash
+   cd docker
+   docker-compose up -d
+   ```
+
+3. **Wait for Elasticsearch to be ready** (about 30-60 seconds):
+   ```bash
+   # Check if Elasticsearch is healthy
+   docker-compose logs es01
+   
+   # Test connectivity
+   curl -u elastic:yourStrongPassword123 http://localhost:9200
+   ```
+
+4. **Update test scripts** with your password:
+   ```bash
+   # In test-agent.sh and query-elastic.sh, update:
+   ES_PASS="yourStrongPassword123"
+   ```
+
+#### Docker Management
+
+```bash
+# Start Elasticsearch
+cd docker && docker-compose up -d
+
+# View logs
+docker-compose logs -f es01
+
+# Stop Elasticsearch
+docker-compose down
+
+# Stop and remove data (clean slate)
+docker-compose down -v
+
+# Check status
+docker-compose ps
+```
+
+### Option 2: Using Local Elasticsearch
+
+#### Prerequisites
 - **Elasticsearch** running on `localhost:9200`
 - **Python 3** (for JSON parsing)
 - **curl** (for API calls)
@@ -412,6 +478,143 @@ To test against a different data stream:
    data_stream.namespace: prod
    ```
 
+## 🐳 Docker Setup Details
+
+For users who prefer containerized Elasticsearch, this project includes a Docker Compose configuration that provides a production-like testing environment.
+
+### Docker Compose Configuration
+
+The `docker/docker-compose.yml` file provides:
+
+- **Elasticsearch 8.19.1** (configurable via `STACK_VERSION`)
+- **Single-node cluster** optimized for testing
+- **Security enabled** with basic authentication
+- **Persistent data storage** via Docker volumes
+- **Health checks** to ensure readiness
+- **Memory-mapped I/O optimizations** for performance
+
+### Environment Variables
+
+The Docker setup uses environment variables for configuration:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ELASTIC_PASSWORD` | `changeme` | **Required**: Password for the `elastic` user |
+| `STACK_VERSION` | `8.19.1` | Elasticsearch version to use |
+| `ES_JAVA_OPTS` | `-Xms1g -Xmx1g` | Java heap size (adjust for your system) |
+
+### Security Best Practices
+
+1. **Never commit `.env` files** - The `.gitignore` already excludes them
+2. **Use strong passwords** - Avoid the default `changeme` password
+3. **Rotate passwords regularly** - Especially for long-running test environments
+4. **Limit network exposure** - The Docker setup only binds to localhost
+
+### Docker Compose Services
+
+#### Elasticsearch Service (`es01`)
+- **Image**: `docker.elastic.co/elasticsearch/elasticsearch:8.19.1`
+- **Container Name**: `es01-8-19`
+- **Ports**: `9200` (REST API), `9300` (transport)
+- **Health Check**: Validates cluster status every 20 seconds
+- **Volumes**: Persistent data storage in `esdata` volume
+
+### Alternative Docker Workflows
+
+#### Using Environment Variables Directly
+
+Instead of a `.env` file, you can export the password:
+
+```bash
+# Export the password (recommended for CI/CD)
+export ELASTIC_PASSWORD="mySecurePassword123"
+cd docker
+docker-compose up -d
+```
+
+#### One-time Password Setup
+
+```bash
+# Set password for current session only
+ELASTIC_PASSWORD="mySecurePassword123" docker-compose up -d
+```
+
+#### Custom Stack Version
+
+```bash
+# Use a different Elasticsearch version
+export STACK_VERSION="8.18.0"
+export ELASTIC_PASSWORD="mySecurePassword123"
+docker-compose up -d
+```
+
+### Docker Troubleshooting
+
+#### Common Docker Issues
+
+1. **Container won't start**:
+   ```bash
+   # Check container logs
+   docker-compose logs es01
+   
+   # Ensure password is set
+   echo $ELASTIC_PASSWORD
+   ```
+
+2. **Out of memory errors**:
+   ```bash
+   # Reduce heap size for systems with limited RAM
+   export ES_JAVA_OPTS="-Xms512m -Xmx512m"
+   docker-compose up -d
+   ```
+
+3. **Permission denied on data directory**:
+   ```bash
+   # Reset Docker volume
+   docker-compose down -v
+   docker-compose up -d
+   ```
+
+4. **Port conflicts**:
+   ```bash
+   # Check if port 9200 is already in use
+   lsof -i :9200
+   
+   # Stop conflicting services or modify docker-compose.yml ports
+   ```
+
+#### Health Check Status
+
+```bash
+# Monitor health check status
+docker-compose ps
+
+# View detailed health check logs
+docker-compose logs es01 | grep health
+
+# Manual health check
+curl -u elastic:$ELASTIC_PASSWORD http://localhost:9200/_cluster/health?pretty
+```
+
+### Performance Tuning
+
+For optimal testing performance, consider these adjustments:
+
+#### Memory Settings
+```bash
+# For systems with 8GB+ RAM
+export ES_JAVA_OPTS="-Xms2g -Xmx2g"
+
+# For systems with 4GB RAM
+export ES_JAVA_OPTS="-Xms512m -Xmx1g"
+```
+
+#### Disable Unnecessary Features
+The Docker configuration already optimizes for testing by:
+- Disabling GeoIP downloader (`ingest.geoip.downloader.enabled=false`)
+- Running single-node mode (`discovery.type=single-node`)
+- Setting optimal ulimits for file handles and memory
+
 ## 🤝 Contributing
 
 When contributing to this project:
@@ -420,6 +623,7 @@ When contributing to this project:
 2. **Error Handling**: Add proper error handling for new features
 3. **Documentation**: Update this README for new functionality
 4. **Backwards Compatibility**: Maintain compatibility with existing configurations
+5. **Docker Compatibility**: Test changes with both Docker and local Elasticsearch setups
 
 ## 📝 License
 
