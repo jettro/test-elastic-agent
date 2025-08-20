@@ -31,7 +31,7 @@ TESTS_FAILED=0
 
 echo -e "${BLUE}🧪 Elastic Agent Processor Test Suite${NC}"
 echo "============================================"
-echo "Testing: Drop processor for INFO messages"
+echo "Testing: Drop processor for INFO and DEBUG messages"
 echo "Index: $INDEX_NAME"
 echo ""
 
@@ -313,6 +313,7 @@ generate_test_data() {
     local services=("checkout" "payment" "inventory" "user-service" "api-gateway" "auth" "notification")
     local actions=("processing request" "validating data" "updating database" "sending notification" "checking permissions" "loading config" "parsing input")
     local errors=("database timeout" "connection refused" "invalid input" "permission denied" "service unavailable" "rate limit exceeded")
+    local debug_actions=("connection pool status" "cache hit ratio" "memory usage" "thread pool size" "parsing configuration" "initializing component" "validating parameters")
     
     # Generate random log entries
     for i in $(seq 1 $num_lines); do
@@ -327,14 +328,19 @@ generate_test_data() {
         local user_id=$((RANDOM % 100 + 1))
         local duration=$((RANDOM % 2000 + 50))
         
-        # Determine log level (60% INFO, 20% WARN, 20% ERROR)
+        # Determine log level (40% INFO, 30% DEBUG, 20% WARN, 10% ERROR)
         local rand=$((RANDOM % 100))
-        if [ $rand -lt 60 ]; then
+        if [ $rand -lt 40 ]; then
             # INFO message
             local action_idx=$((RANDOM % ${#actions[@]}))
             local action="${actions[$action_idx]}"
             echo "$timestamp INFO $action service=$service user.id=$user_id duration.ms=$duration" >> "$file"
-        elif [ $rand -lt 80 ]; then
+        elif [ $rand -lt 70 ]; then
+            # DEBUG message
+            local debug_idx=$((RANDOM % ${#debug_actions[@]}))
+            local debug_action="${debug_actions[$debug_idx]}"
+            echo "$timestamp DEBUG $debug_action service=$service user.id=$user_id" >> "$file"
+        elif [ $rand -lt 90 ]; then
             # WARN message
             echo "$timestamp WARN retrying operation after failure service=$service user.id=$user_id attempt=2" >> "$file"
         else
@@ -353,10 +359,11 @@ analyze_log_file() {
     local file="$1"
     
     local info_count=$(grep -c " INFO " "$file" || echo 0)
+    local debug_count=$(grep -c " DEBUG " "$file" || echo 0)
     local warn_count=$(grep -c " WARN " "$file" || echo 0)
     local error_count=$(grep -c " ERROR " "$file" || echo 0)
     
-    echo "INFO:$info_count WARN:$warn_count ERROR:$error_count"
+    echo "INFO:$info_count DEBUG:$debug_count WARN:$warn_count ERROR:$error_count"
 }
 
 # Test 1: Environment Setup
@@ -399,12 +406,14 @@ analysis=$(analyze_log_file "$SAMPLE_LOG")
 echo "   Generated data analysis: $analysis"
 
 info_count=$(echo $analysis | cut -d' ' -f1 | cut -d':' -f2)
-warn_count=$(echo $analysis | cut -d' ' -f2 | cut -d':' -f2)
-error_count=$(echo $analysis | cut -d' ' -f3 | cut -d':' -f2)
+debug_count=$(echo $analysis | cut -d' ' -f2 | cut -d':' -f2)
+warn_count=$(echo $analysis | cut -d' ' -f3 | cut -d':' -f2)
+error_count=$(echo $analysis | cut -d' ' -f4 | cut -d':' -f2)
 
 expected_total=$((warn_count + error_count))
+dropped_total=$((info_count + debug_count))
 
-print_result "Test data generation" "PASS" "Generated 25 log entries: $expected_total should reach Elasticsearch (WARN: $warn_count, ERROR: $error_count). INFO should be dropped: $info_count"
+print_result "Test data generation" "PASS" "Generated 25 log entries: $expected_total should reach Elasticsearch (WARN: $warn_count, ERROR: $error_count). INFO+DEBUG should be dropped: $dropped_total (INFO: $info_count, DEBUG: $debug_count)"
 
 # Test 3: Clean Environment
 echo -e "${BLUE}📋 Test 3: Environment Cleanup${NC}"
@@ -497,12 +506,14 @@ echo -e "${BLUE}📋 Test 6: Result Validation${NC}"
 # Get document counts from Elasticsearch
 total_docs=$(get_total_count)
 info_docs=$(count_documents_by_level "INFO")
+debug_docs=$(count_documents_by_level "DEBUG")
 warn_docs=$(count_documents_by_level "WARN") 
 error_docs=$(count_documents_by_level "ERROR")
 
 echo "   Elasticsearch Results:"
 echo "   - Total documents: $total_docs"
 echo "   - INFO messages: $info_docs"
+echo "   - DEBUG messages: $debug_docs"
 echo "   - WARN messages: $warn_docs"  
 echo "   - ERROR messages: $error_docs"
 echo ""
@@ -514,7 +525,14 @@ else
     print_result "INFO message dropping" "FAIL" "Expected 0 INFO messages, found $info_docs"
 fi
 
-# Test 6b: Check if WARN/ERROR messages are present
+# Test 6b: Check if DEBUG messages were dropped
+if [ "$debug_docs" -eq 0 ]; then
+    print_result "DEBUG message dropping" "PASS" "All DEBUG messages were dropped ($debug_docs found)"
+else
+    print_result "DEBUG message dropping" "FAIL" "Expected 0 DEBUG messages, found $debug_docs"
+fi
+
+# Test 6c: Check if WARN/ERROR messages are present
 non_info_docs=$((warn_docs + error_docs))
 if [ "$non_info_docs" -gt 0 ]; then
     print_result "WARN/ERROR message processing" "PASS" "Found $non_info_docs non-INFO messages (WARN: $warn_docs, ERROR: $error_docs)"
@@ -627,7 +645,7 @@ echo -e "Tests Failed: ${RED}$TESTS_FAILED${NC}"
 if [ $TESTS_FAILED -eq 0 ]; then
     echo -e "${GREEN}🎉 ALL TESTS PASSED! 🎉${NC}"
     echo "The Elastic Agent processor is working correctly:"
-    echo "✅ INFO messages are being dropped"
+    echo "✅ INFO and DEBUG messages are being dropped"
     echo "✅ WARN and ERROR messages are being processed"
     echo "✅ Documents are properly structured and indexed"
     exit 0

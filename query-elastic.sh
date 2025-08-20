@@ -49,6 +49,13 @@ case "${1:-count}" in
         echo "$response" | python3 -c "import sys, json; print(f'INFO messages: {json.load(sys.stdin)[\"count\"]}')" 2>/dev/null || echo "Error getting INFO count"
         ;;
     
+    "debug")
+        echo -e "${YELLOW}🐛 DEBUG Messages${NC}"
+        query='{"query":{"bool":{"must":[{"match":{"message":"DEBUG"}}]}}}'
+        response=$(call_elasticsearch "GET" "/$INDEX_NAME/_count" "$query")
+        echo "$response" | python3 -c "import sys, json; print(f'DEBUG messages: {json.load(sys.stdin)[\"count\"]}')" 2>/dev/null || echo "Error getting DEBUG count"
+        ;;
+    
     "warn")
         echo -e "${YELLOW}⚠️  WARN Messages${NC}"
         query='{"query":{"bool":{"must":[{"match":{"message":"WARN"}}]}}}'
@@ -93,6 +100,11 @@ except Exception as e:
         response=$(call_elasticsearch "GET" "/$INDEX_NAME/_count" "$query")
         info=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['count'])" 2>/dev/null || echo "0")
         
+        # DEBUG count
+        query='{"query":{"bool":{"must":[{"match":{"message":"DEBUG"}}]}}}'
+        response=$(call_elasticsearch "GET" "/$INDEX_NAME/_count" "$query")
+        debug=$(echo "$response" | python3 -c "import sys, json; print(json.load(sys.stdin)['count'])" 2>/dev/null || echo "0")
+        
         # WARN count  
         query='{"query":{"bool":{"must":[{"match":{"message":"WARN"}}]}}}'
         response=$(call_elasticsearch "GET" "/$INDEX_NAME/_count" "$query")
@@ -105,20 +117,22 @@ except Exception as e:
         
         echo "Total documents: $total"
         echo "INFO messages:   $info"
+        echo "DEBUG messages:  $debug"
         echo "WARN messages:   $warn" 
         echo "ERROR messages:  $error"
         echo ""
         
-        if [ "$info" -eq 0 ] && [ "$total" -gt 0 ]; then
+        dropped_total=$((info + debug))
+        if [ "$dropped_total" -eq 0 ] && [ "$total" -gt 0 ]; then
             echo -e "${GREEN}✅ Test Result: PASSING${NC}"
-            echo "   - INFO messages are being dropped correctly"
+            echo "   - INFO and DEBUG messages are being dropped correctly"
             echo "   - WARN/ERROR messages are being processed"
         elif [ "$total" -eq 0 ]; then
             echo -e "${YELLOW}⚠️  Test Result: NO DATA${NC}"
             echo "   - No documents found in index"
         else
             echo -e "${RED}❌ Test Result: FAILING${NC}"
-            echo "   - INFO messages are NOT being dropped ($info found)"
+            echo "   - INFO/DEBUG messages are NOT being dropped (INFO: $info, DEBUG: $debug found)"
         fi
         ;;
     
@@ -166,6 +180,7 @@ except Exception as e:
             local services=("checkout" "payment" "inventory" "user-service" "api-gateway" "auth" "notification")
             local actions=("processing request" "validating data" "updating database" "sending notification" "checking permissions" "loading config" "parsing input")
             local errors=("database timeout" "connection refused" "invalid input" "permission denied" "service unavailable" "rate limit exceeded")
+            local debug_actions=("connection pool status" "cache hit ratio" "memory usage" "thread pool size" "parsing configuration" "initializing component" "validating parameters")
             
             # Generate entries
             for i in $(seq 1 $num_lines); do
@@ -178,13 +193,17 @@ except Exception as e:
                 local user_id=$((RANDOM % 100 + 1))
                 local duration=$((RANDOM % 2000 + 50))
                 
-                # 60% INFO, 20% WARN, 20% ERROR
+                # 40% INFO, 30% DEBUG, 20% WARN, 10% ERROR
                 local rand=$((RANDOM % 100))
-                if [ $rand -lt 60 ]; then
+                if [ $rand -lt 40 ]; then
                     local action_idx=$((RANDOM % ${#actions[@]}))
                     local action="${actions[$action_idx]}"
                     echo "$timestamp INFO $action service=$service user.id=$user_id duration.ms=$duration" >> "$file"
-                elif [ $rand -lt 80 ]; then
+                elif [ $rand -lt 70 ]; then
+                    local debug_idx=$((RANDOM % ${#debug_actions[@]}))
+                    local debug_action="${debug_actions[$debug_idx]}"
+                    echo "$timestamp DEBUG $debug_action service=$service user.id=$user_id" >> "$file"
+                elif [ $rand -lt 90 ]; then
                     echo "$timestamp WARN retrying operation after failure service=$service user.id=$user_id attempt=2" >> "$file"
                 else
                     local error_idx=$((RANDOM % ${#errors[@]}))
@@ -201,11 +220,13 @@ except Exception as e:
         
         # Show analysis
         info_count=$(grep -c " INFO " "$sample_log" || echo 0)
+        debug_count=$(grep -c " DEBUG " "$sample_log" || echo 0)
         warn_count=$(grep -c " WARN " "$sample_log" || echo 0)
         error_count=$(grep -c " ERROR " "$sample_log" || echo 0)
         
         echo "Generated $num_entries log entries in $sample_log:"
         echo "  - INFO: $info_count (will be dropped)"
+        echo "  - DEBUG: $debug_count (will be dropped)"
         echo "  - WARN: $warn_count (will be indexed)"
         echo "  - ERROR: $error_count (will be indexed)"
         echo "  - Expected in Elasticsearch: $((warn_count + error_count))"
@@ -241,6 +262,7 @@ except Exception as e:
         echo "Commands:"
         echo "  count   - Show total document count"
         echo "  infomsg - Count INFO messages"
+        echo "  debug   - Count DEBUG messages"
         echo "  warn    - Count WARN messages" 
         echo "  error   - Count ERROR messages"
         echo "  sample  - Show sample documents"

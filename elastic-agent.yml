@@ -9,8 +9,11 @@ inputs:
     processors:
       - drop_event:
           when:
-            contains:
-              message: "INFO"
+            or:
+              - contains:
+                  message: "INFO"
+              - contains:
+                  message: "DEBUG"
 
 outputs:
   default:
