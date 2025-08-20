@@ -45,10 +45,10 @@ echo "===================================="
 
 # Start the agent - agent logs go to stderr, processed data to stdout
 CONFIG_FILE="$(pwd)/elastic-agent.yml"
-elastic-agent run -c "$CONFIG_FILE" 2>&1
+#elastic-agent run -c "$CONFIG_FILE" 2>&1
 
 # If you want to filter the logs using jq, you can uncomment the following line:
-elastic-agent run -c "$CONFIG_FILE" 2>&1 | jq -rc '(.["log.logger"] // "" | ascii_downcase) as $logger | (.["message"] // "" | ascii_downcase) as $msg | select($logger != "monitoring") | select($logger != "add_docker_metadata") | select($msg | test("dobulkrequest"))'
+elastic-agent run -c "$CONFIG_FILE" 2>&1 | jq -rc '(.["log.logger"] // "" | ascii_downcase) as $logger | (.["message"] // "" | ascii_downcase) as $msg | select($logger != "monitoring") | select($logger != "add_docker_metadata") | select($logger != "processors.add_cloud_metadata")'
 
 echo ""
 echo "✅ Agent stopped"

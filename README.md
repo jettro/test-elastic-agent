@@ -362,6 +362,9 @@ grep -i "sample.log" agent-output.log
 # Check for errors
 grep -i "error\|failed\|exception" agent-output.log
 
+# Check if data is being sent to Elasticsearch (critical!)
+grep "doBulkRequest" agent-output.log
+
 # View startup sequence
 head -20 agent-output.log
 ```

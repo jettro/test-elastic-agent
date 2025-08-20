@@ -141,6 +141,164 @@ refresh_index() {
     call_elasticsearch "POST" "/$INDEX_NAME/_refresh" >/dev/null
 }
 
+# Function to ensure data stream exists with proper templates
+ensure_data_stream_exists() {
+    echo -e "${YELLOW}🔧 Ensuring data stream setup...${NC}"
+    
+    # Check if data stream exists
+    local ds_response=$(call_elasticsearch "GET" "/_data_stream/$INDEX_NAME" 2>/dev/null)
+    if echo "$ds_response" | grep -q "data_streams"; then
+        echo "   ✅ Data stream '$INDEX_NAME' already exists"
+        return 0
+    fi
+    
+    echo "   📝 Data stream '$INDEX_NAME' not found, creating with templates..."
+    
+    # Create component template for mappings
+    local component_template_name="logs-jettro-mappings"
+    local component_template='{
+        "template": {
+            "mappings": {
+                "properties": {
+                    "@timestamp": {
+                        "type": "date"
+                    },
+                    "message": {
+                        "type": "text",
+                        "fields": {
+                            "keyword": {
+                                "type": "keyword",
+                                "ignore_above": 256
+                            }
+                        }
+                    },
+                    "log": {
+                        "properties": {
+                            "level": {
+                                "type": "keyword"
+                            },
+                            "logger": {
+                                "type": "keyword"
+                            }
+                        }
+                    },
+                    "service": {
+                        "properties": {
+                            "name": {
+                                "type": "keyword"
+                            }
+                        }
+                    },
+                    "user": {
+                        "properties": {
+                            "id": {
+                                "type": "keyword"
+                            }
+                        }
+                    },
+                    "duration": {
+                        "properties": {
+                            "ms": {
+                                "type": "long"
+                            }
+                        }
+                    },
+                    "data_stream": {
+                        "properties": {
+                            "type": {
+                                "type": "constant_keyword",
+                                "value": "logs"
+                            },
+                            "dataset": {
+                                "type": "constant_keyword",
+                                "value": "jettro.app"
+                            },
+                            "namespace": {
+                                "type": "constant_keyword",
+                                "value": "prod"
+                            }
+                        }
+                    }
+                }
+            },
+            "settings": {
+                "index": {
+                    "number_of_shards": 1,
+                    "number_of_replicas": 0,
+                    "refresh_interval": "1s"
+                }
+            }
+        }
+    }'
+    
+    echo "   Creating component template: $component_template_name"
+    local comp_result=$(call_elasticsearch "PUT" "/_component_template/$component_template_name" "$component_template")
+    if echo "$comp_result" | grep -q '"acknowledged":true'; then
+        echo "   ✅ Component template created successfully"
+    else
+        echo "   ⚠️  Component template creation: $comp_result"
+    fi
+    
+    # Create index template for the data stream
+    local index_template_name="logs-jettro-template"
+    local index_template='{
+        "index_patterns": ["logs-jettro.app-*"],
+        "data_stream": {},
+        "composed_of": ["'$component_template_name'"],
+        "priority": 200,
+        "_meta": {
+            "description": "Index template for jettro.app logs data stream"
+        }
+    }'
+    
+    echo "   Creating index template: $index_template_name"
+    local idx_result=$(call_elasticsearch "PUT" "/_index_template/$index_template_name" "$index_template")
+    if echo "$idx_result" | grep -q '"acknowledged":true'; then
+        echo "   ✅ Index template created successfully"
+    else
+        echo "   ⚠️  Index template creation: $idx_result"
+    fi
+    
+    # Create the data stream by indexing a bootstrap document
+    echo "   Creating data stream by indexing bootstrap document..."
+    local bootstrap_doc='{
+        "@timestamp": "'$(date -u '+%Y-%m-%dT%H:%M:%S.%3NZ')'",
+        "message": "Bootstrap document for data stream creation",
+        "log": {
+            "level": "INFO",
+            "logger": "bootstrap"
+        },
+        "data_stream": {
+            "type": "logs",
+            "dataset": "jettro.app",
+            "namespace": "prod"
+        }
+    }'
+    
+    local bootstrap_result=$(call_elasticsearch "POST" "/$INDEX_NAME/_doc" "$bootstrap_doc")
+    if echo "$bootstrap_result" | grep -q '"result":"created"'; then
+        echo "   ✅ Data stream created with bootstrap document"
+        
+        # Remove the bootstrap document
+        sleep 1
+        local cleanup_query='{"query":{"match":{"message":"Bootstrap document for data stream creation"}}}'
+        call_elasticsearch "POST" "/$INDEX_NAME/_delete_by_query?refresh=true" "$cleanup_query" >/dev/null 2>&1
+        echo "   🧹 Bootstrap document removed"
+    else
+        echo "   ⚠️  Bootstrap document creation: $bootstrap_result"
+    fi
+    
+    # Verify data stream was created
+    sleep 2
+    local verify_response=$(call_elasticsearch "GET" "/_data_stream/$INDEX_NAME" 2>/dev/null)
+    if echo "$verify_response" | grep -q "data_streams"; then
+        echo "   ✅ Data stream '$INDEX_NAME' verified and ready"
+    else
+        echo "   ❌ Data stream verification failed"
+        echo "   Response: $verify_response"
+    fi
+}
+
 # Function to generate fresh test data
 generate_test_data() {
     local file="$1"
@@ -227,6 +385,9 @@ fi
 # Wait for Elasticsearch
 wait_for_elasticsearch
 
+# Ensure data stream exists with proper templates
+ensure_data_stream_exists
+
 # Test 2: Generate Fresh Test Data
 echo -e "${BLUE}📋 Test 2: Fresh Test Data Generation${NC}"
 
@@ -311,6 +472,11 @@ if grep -q "filestream" "$AGENT_LOG" 2>/dev/null; then
 fi
 if grep -q "sample.log" "$AGENT_LOG" 2>/dev/null; then
     echo "     Sample.log mentions: $(grep -c "sample.log" "$AGENT_LOG" 2>/dev/null || echo 0)"
+fi
+if grep -q "doBulkRequest" "$AGENT_LOG" 2>/dev/null; then
+    echo "     ✅ Data sent to ES: $(grep -c "doBulkRequest" "$AGENT_LOG" 2>/dev/null) bulk requests"
+else
+    echo "     ❌ Data sent to ES: No bulk requests found - likely no data sent!"
 fi
 
 print_result "Elastic Agent execution" "PASS" "Agent ran for 30 seconds"
@@ -422,6 +588,12 @@ if [ $TESTS_FAILED -gt 0 ] && [ "$total_docs" -eq 0 ]; then
             echo "   Sample.log monitoring: ✅ File is being monitored"
         else
             echo "   Sample.log monitoring: ❌ No evidence of file monitoring"
+        fi
+        
+        if grep -q "doBulkRequest" "$AGENT_LOG" 2>/dev/null; then
+            echo "   Data transmission: ✅ Found $(grep -c "doBulkRequest" "$AGENT_LOG") bulk requests to Elasticsearch"
+        else
+            echo "   Data transmission: ❌ No 'doBulkRequest' found - agent likely not sending data to ES"
         fi
     else
         echo "   Agent log exists: No"

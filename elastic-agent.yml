@@ -5,7 +5,7 @@ inputs:
     data_stream.dataset: jettro.app
     data_stream.namespace: prod
     paths:
-      - /Users/jettrocoenradie/Tools/elastic/agent-test/sample.log
+      - /Users/jettrocoenradie/Development/personal/elastic-agent-test/sample.log
     processors:
       - drop_event:
           when:
